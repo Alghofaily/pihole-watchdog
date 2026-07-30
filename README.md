@@ -18,6 +18,7 @@ Built after chasing down exactly this problem on a Pi Zero 2 W: Pi-hole would fr
 | **Notifications** | Optional push (ntfy/Slack/webhook/email) whenever it takes action, plus an optional heartbeat so you're told if the watchdog itself stops running |
 | **Scheduling** | cron by default, or a systemd timer (`--use-timer`) |
 | **Hardware watchdog** | Optional (`--enable-hw-watchdog`): the SoC resets the Pi on a total kernel hang that cron can no longer detect |
+| **Auto-update** | Optional (`--enable-auto-update`): checks this repo's tracked branch daily and, if it moved, pulls it and re-runs setup — so pushing to the repo rolls out to the Pi |
 | **Works with v6 / Docker / IPv6** | Web-UI check tolerates auth-gated and redirecting admin pages (Pi-hole v6); the FTL restart command is configurable for containerized Pi-hole; IPv6 is monitored alongside IPv4 |
 
 ## Requirements
@@ -36,7 +37,7 @@ sudo ./setup.sh
 `setup.sh` handles everything in one command: sets executable permissions, runs the installer, and runs verification at the end so you immediately see a pass/fail report.
 
 The installer (`install.sh`) will:
-1. Install any missing dependencies (`dnsutils`, `iputils-ping`, `wireless-tools`, `iw`, `curl`, `logrotate`, `iproute2`)
+1. Install any missing dependencies (`dnsutils`, `iputils-ping`, `wireless-tools`, `iw`, `curl`, `logrotate`, `iproute2`, `git`)
 2. Install the watchdog script to `/usr/local/bin/network-watchdog.sh`
 3. Detect your WiFi interface and disable power management on it (skipped on Ethernet-only setups)
 4. Add the watchdog cron job
@@ -161,6 +162,25 @@ HEARTBEAT_URL='https://hc-ping.com/YOUR-UUID'
 `NOTIFY_CMD` fires whenever the watchdog restarts something, reboots, or detects a problem it can't fix (read-only SD card, low disk/memory, throttling, blocking disabled, dead upstream, and the rest). Recurring alert-only conditions are de-duplicated: you're notified once, then again only after `ALERT_COOLDOWN`, plus a one-shot "resolved" message when the condition clears. `HEARTBEAT_URL` is pinged only on a completed healthy run — a reboot exits before the ping, so a monitor like healthchecks.io alerts you when the Pi (or the watchdog) goes quiet. See the config file for ntfy/Slack/email examples and every available option.
 
 Edit your crontab (`sudo crontab -e`) to change the watchdog's schedule (default: every 10 minutes).
+
+## Automatic updates
+
+Opt in and the Pi keeps itself in sync with this repo — push a change, and it rolls out on its own:
+
+```bash
+sudo ./setup.sh --enable-auto-update
+```
+
+Once a day it checks the branch this clone is on. If that branch has moved, it **hard-resets the clone to match the remote and re-runs `setup.sh`** (with the same flags you originally installed with, so `--use-timer` / `--enable-hw-watchdog` are preserved). If you set a `NOTIFY_CMD`, you get a message each time an update is applied. The schedule mirrors your install: a daily cron job, or a `network-watchdog-update.timer` if you also passed `--use-timer`.
+
+The clone path, tracked branch, and saved flags are recorded automatically in `/var/lib/network-watchdog/update.env`. You can override the branch or switch to a non-destructive fast-forward-only update in `/etc/network-watchdog.conf`:
+
+```bash
+UPDATE_BRANCH="main"          # which branch to track
+AUTO_UPDATE_HARD_RESET=false  # fast-forward only; skip (don't clobber) if the branch diverged
+```
+
+> **Heads up:** auto-update pulls and runs whatever is on the tracked branch as root. Only enable it on a repository you control. It's off unless you pass `--enable-auto-update`.
 
 ## Development
 

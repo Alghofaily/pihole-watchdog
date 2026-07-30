@@ -1,0 +1,8 @@
+[Unit]
+Description=Pi-hole Watchdog self-updater (pull tracked branch + re-run setup)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/network-watchdog-update.sh

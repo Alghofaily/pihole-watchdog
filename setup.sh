@@ -3,10 +3,11 @@
 # https://github.com/Alghofaily/pihole-watchdog
 #
 # Runs chmod + install.sh + verify.sh in one go.
-# Any options (e.g. --enable-hw-watchdog) are passed through to install.sh.
+# Any options (e.g. --enable-hw-watchdog, --use-timer, --enable-auto-update) are
+# passed through to install.sh.
 #
 # Usage:
-#   sudo ./setup.sh [--enable-hw-watchdog]
+#   sudo ./setup.sh [--use-timer] [--enable-hw-watchdog] [--enable-auto-update]
 
 set -e
 
