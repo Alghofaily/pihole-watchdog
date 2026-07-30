@@ -11,6 +11,7 @@ set -e
 : "${SKIP_ROOT_CHECK:=0}"
 
 WATCHDOG_BIN="$PREFIX/bin/network-watchdog.sh"
+UPDATE_BIN="$PREFIX/bin/network-watchdog-update.sh"
 CONFIG_PATH="$SYSCONFDIR/network-watchdog.conf"
 LOGFILE="$LOGDIR/network-watchdog.log"
 
@@ -39,8 +40,16 @@ if [ -f "$SYSTEMD_DIR/network-watchdog.timer" ] || [ -f "$SYSTEMD_DIR/network-wa
     echo "  Done"
 fi
 
-echo "Removing watchdog script..."
-rm -f "$WATCHDOG_BIN"
+if [ -f "$SYSTEMD_DIR/network-watchdog-update.timer" ] || [ -f "$SYSTEMD_DIR/network-watchdog-update.service" ]; then
+    echo "Removing auto-update timer/service..."
+    systemctl disable --now network-watchdog-update.timer >/dev/null 2>&1 || true
+    rm -f "$SYSTEMD_DIR/network-watchdog-update.timer" "$SYSTEMD_DIR/network-watchdog-update.service"
+    systemctl daemon-reload 2>/dev/null || true
+    echo "  Done"
+fi
+
+echo "Removing watchdog scripts..."
+rm -f "$WATCHDOG_BIN" "$UPDATE_BIN"
 echo "  Done"
 
 echo "Removing logrotate config..."

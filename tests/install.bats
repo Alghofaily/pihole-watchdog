@@ -99,3 +99,37 @@ EOF
     [ ! -e "$SYSTEMD_DIR/network-watchdog.service" ]
     grep -q "disable --now network-watchdog.timer" "$TMP/systemctl.log"
 }
+
+@test "--enable-auto-update installs updater, records state, adds daily cron line" {
+    run bash "$REPO/install.sh" --enable-auto-update
+    [ "$status" -eq 0 ]
+    [ -x "$PREFIX/bin/network-watchdog-update.sh" ]
+    [ -f "$STATE_DIR/update.env" ]
+    grep -q "REPO_DIR=" "$STATE_DIR/update.env"
+    grep -q "UPDATE_BRANCH=" "$STATE_DIR/update.env"
+    grep -q 'INSTALL_FLAGS="--enable-auto-update"' "$STATE_DIR/update.env"
+    grep -q "network-watchdog-update.sh" "$TMP/crontab"
+    grep -q "pihole-watchdog-update" "$TMP/crontab"
+    # the regular watchdog cron line must still be present
+    grep -q "pihole-watchdog (watchdog)" "$TMP/crontab"
+}
+
+@test "--enable-auto-update with --use-timer installs the update timer" {
+    run bash "$REPO/install.sh" --use-timer --enable-auto-update
+    [ "$status" -eq 0 ]
+    [ -f "$SYSTEMD_DIR/network-watchdog-update.timer" ]
+    [ -f "$SYSTEMD_DIR/network-watchdog-update.service" ]
+    grep -q "enable --now network-watchdog-update.timer" "$TMP/systemctl.log"
+    grep -q "$PREFIX/bin/network-watchdog-update.sh" "$SYSTEMD_DIR/network-watchdog-update.service"
+}
+
+@test "uninstall removes the auto-update script and timer" {
+    bash "$REPO/install.sh" --use-timer --enable-auto-update >/dev/null
+    [ -x "$PREFIX/bin/network-watchdog-update.sh" ]
+    run bash "$REPO/uninstall.sh"
+    [ "$status" -eq 0 ]
+    [ ! -e "$PREFIX/bin/network-watchdog-update.sh" ]
+    [ ! -e "$SYSTEMD_DIR/network-watchdog-update.timer" ]
+    [ ! -e "$SYSTEMD_DIR/network-watchdog-update.service" ]
+    grep -q "disable --now network-watchdog-update.timer" "$TMP/systemctl.log"
+}

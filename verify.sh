@@ -100,6 +100,16 @@ if [ -f /etc/network-watchdog.conf ]; then
 else
     warn "No /etc/network-watchdog.conf - the watchdog runs on built-in defaults (re-run install.sh to add one)"
 fi
+
+# Auto-update (only reported if it's been enabled).
+if [ -x /usr/local/bin/network-watchdog-update.sh ]; then
+    UPDATE_CRON=$(crontab -l 2>/dev/null | grep "network-watchdog-update.sh" | grep "pihole-watchdog-update")
+    if [ -n "$UPDATE_CRON" ] || systemctl is-enabled network-watchdog-update.timer >/dev/null 2>&1; then
+        ok "Auto-update is enabled (daily check of the tracked branch)"
+    else
+        warn "Auto-update script is installed but no daily schedule is active - re-run install.sh --enable-auto-update"
+    fi
+fi
 echo
 
 # --- 2. Watchdog script ---

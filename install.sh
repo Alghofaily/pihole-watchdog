@@ -13,9 +13,12 @@
 #                          RuntimeWatchdogSec + dtparam=watchdog=on), which
 #                          recovers the Pi from a total kernel hang that cron
 #                          can no longer detect. Takes effect after a reboot.
+#   --enable-auto-update   Check this git clone's tracked branch daily; if it has
+#                          moved, hard-reset to the remote and re-run setup. Note:
+#                          this pulls and executes whatever is on that branch.
 #
 # Usage:
-#   sudo ./install.sh [--use-timer] [--enable-hw-watchdog]
+#   sudo ./install.sh [--use-timer] [--enable-hw-watchdog] [--enable-auto-update]
 #
 # Install locations can be overridden via the environment (mainly for testing):
 #   PREFIX (/usr/local), SYSCONFDIR (/etc), LOGDIR (/var/log),
@@ -45,16 +48,27 @@ fi
 
 ENABLE_HW_WATCHDOG=0
 USE_TIMER=0
+ENABLE_AUTO_UPDATE=0
+# Remember exactly which flags we were invoked with, so the auto-updater can
+# re-apply them when it redeploys (otherwise a plain re-run would drop options).
+INSTALL_FLAGS=""
 for arg in "$@"; do
     case "$arg" in
         --enable-hw-watchdog) ENABLE_HW_WATCHDOG=1 ;;
         --use-timer) USE_TIMER=1 ;;
+        --enable-auto-update) ENABLE_AUTO_UPDATE=1 ;;
         *) echo "Unknown option: $arg"; exit 1 ;;
     esac
+    INSTALL_FLAGS="$INSTALL_FLAGS $arg"
 done
+INSTALL_FLAGS="${INSTALL_FLAGS# }"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CRON_MARKER="# pihole-watchdog"
+UPDATE_MARKER="# pihole-watchdog-update"
+UPDATE_BIN="$BINDIR/network-watchdog-update.sh"
+UPDATE_ENV="$STATE_DIR/update.env"
+UPDATE_CRON_SCHEDULE="${UPDATE_CRON_SCHEDULE:-0 4 * * *}"
 
 echo "=== Pi-hole Watchdog Installer ==="
 echo
@@ -71,6 +85,7 @@ declare -A PKG_FOR=(
     [curl]=curl
     [logrotate]=logrotate
     [ss]=iproute2
+    [git]=git
 )
 MISSING_PKGS=""
 for cmd in "${!PKG_FOR[@]}"; do
@@ -165,6 +180,50 @@ else
 fi
 echo
 
+# --- Auto-update (optional, opt-in) ---
+if [ "$ENABLE_AUTO_UPDATE" -eq 1 ]; then
+    echo "Setting up daily auto-update..."
+    if ! git -C "$SCRIPT_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+        echo "  WARNING: $SCRIPT_DIR is not a git clone - cannot enable auto-update. Skipping."
+    else
+        UPDATE_BRANCH=$(git -C "$SCRIPT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)
+        if [ -z "$UPDATE_BRANCH" ] || [ "$UPDATE_BRANCH" = "HEAD" ]; then
+            UPDATE_BRANCH=main
+        fi
+
+        install -m 755 "$SCRIPT_DIR/scripts/network-watchdog-update.sh" "$UPDATE_BIN"
+
+        # State the updater reads. Always overwritten so it stays in sync with the
+        # current clone location and flags.
+        install -d -m 755 "$STATE_DIR"
+        cat > "$UPDATE_ENV" << EOF
+REPO_DIR="$SCRIPT_DIR"
+UPDATE_BRANCH="$UPDATE_BRANCH"
+INSTALL_FLAGS="$INSTALL_FLAGS"
+AUTO_UPDATE_HARD_RESET=true
+EOF
+        chmod 644 "$UPDATE_ENV"
+
+        if [ "$USE_TIMER" -eq 1 ]; then
+            install -d -m 755 "$SYSTEMD_DIR"
+            sed "s#/usr/local/bin/network-watchdog-update.sh#$UPDATE_BIN#" \
+                "$SCRIPT_DIR/scripts/network-watchdog-update.service" > "$SYSTEMD_DIR/network-watchdog-update.service"
+            install -m 644 "$SCRIPT_DIR/scripts/network-watchdog-update.timer" "$SYSTEMD_DIR/network-watchdog-update.timer"
+            systemctl daemon-reload
+            systemctl enable --now network-watchdog-update.timer >/dev/null 2>&1
+            echo "  Auto-update timer installed (network-watchdog-update.timer, daily) tracking '$UPDATE_BRANCH'"
+        else
+            TMP_CRON=$(mktemp)
+            crontab -l 2>/dev/null | grep -v "$UPDATE_MARKER" > "$TMP_CRON" || true
+            echo "$UPDATE_CRON_SCHEDULE $UPDATE_BIN $UPDATE_MARKER" >> "$TMP_CRON"
+            crontab "$TMP_CRON"
+            rm -f "$TMP_CRON"
+            echo "  Auto-update cron job installed (daily) tracking '$UPDATE_BRANCH'"
+        fi
+    fi
+    echo
+fi
+
 # --- Log file + optional hardware watchdog ---
 echo "[5/5] Finalizing..."
 install -d -m 755 "$LOGDIR"
@@ -220,6 +279,14 @@ if [ "$ENABLE_HW_WATCHDOG" -ne 1 ]; then
 echo
 echo "Tip: enable the SoC hardware watchdog (recovers from full kernel hangs) with:"
 echo "  sudo ./install.sh --enable-hw-watchdog"
+fi
+if [ "$ENABLE_AUTO_UPDATE" -eq 1 ]; then
+echo
+echo "Auto-update is ON: this clone's tracked branch is checked daily and rolled out automatically."
+else
+echo
+echo "Tip: keep the Pi in sync with the repo automatically (daily pull + re-run setup) with:"
+echo "  sudo ./install.sh --enable-auto-update"
 fi
 echo
 echo "Optional: set NOTIFY_CMD / HEARTBEAT_URL in $CONFIG_PATH to get alerts."
