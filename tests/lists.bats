@@ -123,6 +123,19 @@ enabled_rows() {
     ! grep -qF "$LISTS_REPO" "$TMP/notify.log"
 }
 
+@test "export: a symlink planted in the repo is replaced, not written through" {
+    echo precious > "$TMP/victim"
+    git clone -q "$LISTS_REPO" "$TMP/evil"
+    ln -s "$TMP/victim" "$TMP/evil/deny.txt"
+    git -C "$TMP/evil" add deny.txt
+    git -C "$TMP/evil" -c user.name=x -c user.email=x@x commit -q -m x
+    git -C "$TMP/evil" push -q origin HEAD
+    run bash "$SCRIPT" export
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TMP/victim")" = precious ]
+    [ "$(git -C "$LISTS_REPO" show HEAD:deny.txt)" = "bad.example" ]
+}
+
 @test "restore: a new database ends up with the same entries, twice is harmless" {
     bash "$SCRIPT" export
     git clone -q "$LISTS_REPO" "$TMP/out"

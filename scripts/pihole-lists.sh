@@ -67,7 +67,8 @@ export_lists() {
     export GIT_TERMINAL_PROMPT=0
     export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20"
     git clone -q --depth 1 "$LISTS_REPO" "$TMP/repo" 2>> "$LOGFILE" || fail "could not reach the list backup repo - check LISTS_REPO and its SSH key"
-    cp "$TMP/lists/"*.txt "$TMP/repo/" || fail "could not prepare the commit"
+    # Replace the files, so a symlink in the repo cannot redirect this root write.
+    cp --remove-destination "$TMP/lists/"*.txt "$TMP/repo/" || fail "could not prepare the commit"
     git -C "$TMP/repo" add -- '*.txt' || fail "could not prepare the commit"
 
     if git -C "$TMP/repo" diff --cached --quiet; then
