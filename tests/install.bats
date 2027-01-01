@@ -133,3 +133,50 @@ EOF
     [ ! -e "$SYSTEMD_DIR/network-watchdog-update.service" ]
     grep -q "disable --now network-watchdog-update.timer" "$TMP/systemctl.log"
 }
+
+@test "weekly jobs: scripts and one cron line each, after a reinstall too" {
+    bash "$REPO/install.sh" >/dev/null
+    run bash "$REPO/install.sh"
+    [ "$status" -eq 0 ]
+    [ -x "$PREFIX/bin/pihole-update.sh" ]
+    [ -x "$PREFIX/bin/pihole-lists.sh" ]
+    [ "$(grep -c "^30 3 \* \* 1 $PREFIX/bin/pihole-lists.sh export # pihole-watchdog" "$TMP/crontab")" -eq 1 ]
+    [ "$(grep -c "^30 4 \* \* 1 $PREFIX/bin/pihole-update.sh # pihole-watchdog" "$TMP/crontab")" -eq 1 ]
+}
+
+@test "weekly jobs: both features are off in the default config" {
+    bash "$REPO/install.sh" >/dev/null
+    run bash -c '. "$SYSCONFDIR/network-watchdog.conf"; echo "[$PIHOLE_AUTO_UPDATE$LISTS_REPO]"'
+    [ "$output" = "[]" ]
+}
+
+@test "weekly jobs: --use-timer installs timers and no cron lines" {
+    run bash "$REPO/install.sh" --use-timer
+    [ "$status" -eq 0 ]
+    grep -q "^ExecStart=$PREFIX/bin/pihole-lists.sh export$" "$SYSTEMD_DIR/pihole-lists.service"
+    grep -q "^ExecStart=$PREFIX/bin/pihole-update.sh$" "$SYSTEMD_DIR/pihole-update.service"
+    grep -q "^OnCalendar=Mon \*-\*-\* 03:30" "$SYSTEMD_DIR/pihole-lists.timer"
+    grep -q "^OnCalendar=Mon \*-\*-\* 04:30" "$SYSTEMD_DIR/pihole-update.timer"
+    grep -q "enable --now pihole-lists.timer pihole-update.timer" "$TMP/systemctl.log"
+    ! grep -q "pihole-update.sh\|pihole-lists.sh" "$TMP/crontab"
+}
+
+@test "weekly jobs: switching from timer to cron leaves no timers behind" {
+    bash "$REPO/install.sh" --use-timer >/dev/null
+    bash "$REPO/install.sh" >/dev/null
+    [ ! -e "$SYSTEMD_DIR/pihole-update.timer" ]
+    [ ! -e "$SYSTEMD_DIR/pihole-lists.timer" ]
+    grep -q "pihole-update.sh" "$TMP/crontab"
+}
+
+@test "weekly jobs: uninstall removes scripts, timers and cron lines" {
+    bash "$REPO/install.sh" --use-timer >/dev/null
+    run bash "$REPO/uninstall.sh"
+    [ "$status" -eq 0 ]
+    [ ! -e "$PREFIX/bin/pihole-update.sh" ]
+    [ ! -e "$PREFIX/bin/pihole-lists.sh" ]
+    [ -z "$(ls "$SYSTEMD_DIR" | grep pihole-)" ]
+    bash "$REPO/install.sh" >/dev/null
+    bash "$REPO/uninstall.sh" >/dev/null
+    ! grep -q "pihole" "$TMP/crontab"
+}

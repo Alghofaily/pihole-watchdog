@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 echo "=== Step 1: Setting permissions ==="
-chmod +x install.sh uninstall.sh verify.sh scripts/network-watchdog.sh
+chmod +x install.sh uninstall.sh verify.sh scripts/*.sh
 echo "  Done"
 echo
 

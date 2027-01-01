@@ -6,6 +6,8 @@
 #   1. WiFi power management disabled on boot (systemd) - skipped on Ethernet
 #   2. Tiered network/DNS/web UI watchdog every 10 min (cron, or systemd timer)
 #   3. Log rotation for the watchdog log
+#   4. Weekly list backup and Pi-hole/system updates - both do nothing until
+#      enabled in /etc/network-watchdog.conf
 #
 # Options:
 #   --use-timer            Schedule via a systemd timer instead of cron.
@@ -86,6 +88,7 @@ declare -A PKG_FOR=(
     [logrotate]=logrotate
     [ss]=iproute2
     [git]=git
+    [ssh]=openssh-client
 )
 MISSING_PKGS=""
 for cmd in "${!PKG_FOR[@]}"; do
@@ -111,6 +114,8 @@ echo "[2/5] Installing network watchdog script..."
 install -d -m 755 "$BINDIR"
 install -m 755 "$SCRIPT_DIR/scripts/network-watchdog.sh" "$WATCHDOG_BIN"
 echo "  Installed to $WATCHDOG_BIN"
+install -m 755 "$SCRIPT_DIR/scripts/pihole-update.sh" "$SCRIPT_DIR/scripts/pihole-lists.sh" "$BINDIR/"
+echo "  Installed pihole-update.sh and pihole-lists.sh to $BINDIR"
 
 # Persistent state directory for the reboot cooldown (survives reboots).
 install -d -m 755 "$STATE_DIR"
@@ -154,6 +159,16 @@ echo
 
 # --- Scheduling: systemd timer or cron ---
 echo "[4/5] Setting up scheduling..."
+
+# weekly_timer NAME TIME COMMAND: write a systemd service + timer for Mondays.
+# Not Persistent: a missed update must not start at boot in the middle of the day.
+weekly_timer() {
+    printf '[Unit]\nDescription=Pi-hole Watchdog weekly job (%s)\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart=%s\n' \
+        "$1" "$3" > "$SYSTEMD_DIR/$1.service"
+    printf '[Unit]\nDescription=Run %s every Monday\n\n[Timer]\nOnCalendar=Mon *-*-* %s:00\n\n[Install]\nWantedBy=timers.target\n' \
+        "$1" "$2" > "$SYSTEMD_DIR/$1.timer"
+}
+
 if [ "$USE_TIMER" -eq 1 ]; then
     # Remove any cron line first so the two don't both run.
     TMP_CRON=$(mktemp)
@@ -168,16 +183,30 @@ if [ "$USE_TIMER" -eq 1 ]; then
     systemctl daemon-reload
     systemctl enable --now network-watchdog.timer >/dev/null 2>&1
     echo "  systemd timer installed and started (network-watchdog.timer, every 10 min)"
+    weekly_timer pihole-lists 03:30 "$BINDIR/pihole-lists.sh export"
+    weekly_timer pihole-update 04:30 "$BINDIR/pihole-update.sh"
+    systemctl daemon-reload
+    systemctl enable --now pihole-lists.timer pihole-update.timer >/dev/null 2>&1
 else
+    # Remove weekly timers from an earlier --use-timer install, so they don't run twice.
+    if [ -f "$SYSTEMD_DIR/pihole-update.timer" ]; then
+        systemctl disable --now pihole-lists.timer pihole-update.timer >/dev/null 2>&1 || true
+        rm -f "$SYSTEMD_DIR"/pihole-{lists,update}.{timer,service}
+        systemctl daemon-reload
+    fi
     TMP_CRON=$(mktemp)
     crontab -l 2>/dev/null | grep -v "$CRON_MARKER" > "$TMP_CRON" || true
     {
         echo "*/10 * * * * $WATCHDOG_BIN $CRON_MARKER (watchdog)"
+        echo "30 3 * * 1 $BINDIR/pihole-lists.sh export $CRON_MARKER (list backup)"
+        echo "30 4 * * 1 $BINDIR/pihole-update.sh $CRON_MARKER (weekly update)"
     } >> "$TMP_CRON"
     crontab "$TMP_CRON"
     rm -f "$TMP_CRON"
     echo "  Cron job installed: network/DNS/web UI watchdog every 10 minutes"
 fi
+echo "  Weekly jobs scheduled for Mondays: list backup 03:30, Pi-hole/system update 04:30"
+echo "  (both do nothing until LISTS_REPO / PIHOLE_AUTO_UPDATE are set in $CONFIG_PATH)"
 echo
 
 # --- Auto-update (optional, opt-in) ---

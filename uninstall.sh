@@ -48,15 +48,23 @@ if [ -f "$SYSTEMD_DIR/network-watchdog-update.timer" ] || [ -f "$SYSTEMD_DIR/net
     echo "  Done"
 fi
 
+if [ -f "$SYSTEMD_DIR/pihole-update.timer" ] || [ -f "$SYSTEMD_DIR/pihole-lists.timer" ]; then
+    echo "Removing weekly timers/services..."
+    systemctl disable --now pihole-lists.timer pihole-update.timer >/dev/null 2>&1 || true
+    rm -f "$SYSTEMD_DIR"/pihole-{lists,update}.{timer,service}
+    systemctl daemon-reload 2>/dev/null || true
+    echo "  Done"
+fi
+
 echo "Removing watchdog scripts..."
-rm -f "$WATCHDOG_BIN" "$UPDATE_BIN"
+rm -f "$WATCHDOG_BIN" "$UPDATE_BIN" "$PREFIX/bin/pihole-update.sh" "$PREFIX/bin/pihole-lists.sh"
 echo "  Done"
 
 echo "Removing logrotate config..."
 rm -f "$LOGROTATE_DIR/network-watchdog"
 echo "  Done"
 
-echo "Removing config and state..."
+echo "Removing config, state and the pre-update Pi-hole backup..."
 rm -f "$CONFIG_PATH"
 rm -rf "$STATE_DIR"
 echo "  Done"
@@ -92,3 +100,4 @@ fi
 
 echo
 echo "=== Uninstall complete ==="
+echo "If you used list backups: your GitHub repo and the SSH key in /root/.ssh were left alone."
