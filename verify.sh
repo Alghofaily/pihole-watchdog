@@ -75,7 +75,7 @@ echo "=== Pi-hole Watchdog Verification ==="
 echo
 
 # --- 1. Scheduling (cron or systemd timer) ---
-echo "[1/6] Checking scheduling..."
+echo "[1/7] Checking scheduling..."
 CRON_LINE=$(crontab -l 2>/dev/null | grep "network-watchdog.sh" | grep "pihole-watchdog")
 TIMER_ACTIVE=""
 if systemctl is-enabled network-watchdog.timer >/dev/null 2>&1; then
@@ -113,7 +113,7 @@ fi
 echo
 
 # --- 2. Watchdog script ---
-echo "[2/6] Checking watchdog script..."
+echo "[2/7] Checking watchdog script..."
 if [ -x /usr/local/bin/network-watchdog.sh ]; then
     ok "Script installed and executable at /usr/local/bin/network-watchdog.sh"
 else
@@ -133,7 +133,7 @@ fi
 echo
 
 # --- 3. WiFi power management ---
-echo "[3/6] Checking WiFi power management..."
+echo "[3/7] Checking WiFi power management..."
 WIFI_IFACE=$(iw dev 2>/dev/null | awk '$1=="Interface"{print $2}' | head -n1)
 if [ -z "$WIFI_IFACE" ]; then
     warn "No WiFi interface detected - skipping (expected if running on Ethernet)"
@@ -160,7 +160,7 @@ fi
 echo
 
 # --- 4. Log rotation ---
-echo "[4/6] Checking log rotation..."
+echo "[4/7] Checking log rotation..."
 if [ -f /etc/logrotate.d/network-watchdog ]; then
     ok "Logrotate config present at /etc/logrotate.d/network-watchdog"
     if logrotate -d /etc/logrotate.d/network-watchdog >/dev/null 2>&1; then
@@ -174,7 +174,7 @@ fi
 echo
 
 # --- 5. Leftover manual scripts ---
-echo "[5/6] Checking for leftover manual scripts..."
+echo "[5/7] Checking for leftover manual scripts..."
 if [ -f /usr/local/bin/pihole_healthcheck.sh ]; then
     warn "Old /usr/local/bin/pihole_healthcheck.sh still present - safe to remove now that the watchdog covers this (sudo rm /usr/local/bin/pihole_healthcheck.sh)"
 else
@@ -183,7 +183,7 @@ fi
 echo
 
 # --- 6. Log file health ---
-echo "[6/6] Checking watchdog log..."
+echo "[6/7] Checking watchdog log..."
 if [ -f /var/log/network-watchdog.log ]; then
     ok "Log file exists at /var/log/network-watchdog.log"
     RECENT=$(find /var/log/network-watchdog.log -mmin -15 2>/dev/null)
@@ -194,6 +194,43 @@ if [ -f /var/log/network-watchdog.log ]; then
     fi
 else
     bad "Log file not found - watchdog may never have run"
+fi
+echo
+
+# --- 7. Weekly update and list backup ---
+echo "[7/7] Checking weekly update and list backup..."
+for job in pihole-update pihole-lists; do
+    if [ -x "/usr/local/bin/$job.sh" ]; then
+        ok "$job.sh is installed"
+    else
+        bad "$job.sh missing or not executable in /usr/local/bin"
+    fi
+    if crontab -l 2>/dev/null | grep "$job.sh" | grep -q "pihole-watchdog" \
+        || systemctl is-enabled "$job.timer" >/dev/null 2>&1; then
+        ok "$job.sh is scheduled"
+    else
+        bad "$job.sh has no cron line or enabled timer"
+    fi
+done
+
+PIHOLE_AUTO_UPDATE=false
+LISTS_REPO=""
+# shellcheck source=/dev/null
+[ -f /etc/network-watchdog.conf ] && . /etc/network-watchdog.conf
+if [ "$PIHOLE_AUTO_UPDATE" != true ]; then
+    echo "  Weekly updates are off (PIHOLE_AUTO_UPDATE)"
+elif [ -x /opt/pihole/update.sh ]; then
+    ok "Weekly updates are on"
+else
+    bad "Weekly updates are on, but /opt/pihole/update.sh was not found"
+fi
+if [ -z "$LISTS_REPO" ]; then
+    echo "  List backup is off (LISTS_REPO)"
+elif GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20" \
+    git ls-remote "$LISTS_REPO" >/dev/null 2>&1; then
+    ok "List backup repo is reachable"
+else
+    bad "Cannot reach the list backup repo - check LISTS_REPO and its SSH key"
 fi
 echo
 

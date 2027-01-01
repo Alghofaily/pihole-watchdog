@@ -19,6 +19,8 @@ Built after chasing down exactly this problem on a Pi Zero 2 W: Pi-hole would fr
 | **Scheduling** | cron by default, or a systemd timer (`--use-timer`) |
 | **Hardware watchdog** | Optional (`--enable-hw-watchdog`): the SoC resets the Pi on a total kernel hang that cron can no longer detect |
 | **Auto-update** | Optional (`--enable-auto-update`): checks this repo's tracked branch daily and, if it moved, pulls it and re-runs setup — so pushing to the repo rolls out to the Pi |
+| **Weekly Pi-hole and system updates** | Optional (`PIHOLE_AUTO_UPDATE=true`): updates system packages and Pi-hole every Monday, checks DNS afterwards and tells you the result |
+| **List backup** | Optional (`LISTS_REPO`): saves your blocklists and allow/deny rules to a private GitHub repo, so a new Pi-hole can load the same lists |
 | **Works with v6 / Docker / IPv6** | Web-UI check tolerates auth-gated and redirecting admin pages (Pi-hole v6); the FTL restart command is configurable for containerized Pi-hole; IPv6 is monitored alongside IPv4 |
 
 ## Requirements
@@ -37,10 +39,10 @@ sudo ./setup.sh
 `setup.sh` handles everything in one command: sets executable permissions, runs the installer, and runs verification at the end so you immediately see a pass/fail report.
 
 The installer (`install.sh`) will:
-1. Install any missing dependencies (`dnsutils`, `iputils-ping`, `wireless-tools`, `iw`, `curl`, `logrotate`, `iproute2`, `git`)
-2. Install the watchdog script to `/usr/local/bin/network-watchdog.sh`
+1. Install any missing dependencies (`dnsutils`, `iputils-ping`, `wireless-tools`, `iw`, `curl`, `logrotate`, `iproute2`, `git`, `openssh-client`)
+2. Install the watchdog, weekly update and list backup scripts to `/usr/local/bin`
 3. Detect your WiFi interface and disable power management on it (skipped on Ethernet-only setups)
-4. Add the watchdog cron job
+4. Add the cron jobs (the weekly ones do nothing until you enable them)
 5. Set up log rotation
 
 Pass `--enable-hw-watchdog` to also turn on the SoC hardware watchdog (systemd `RuntimeWatchdogSec` + `dtparam=watchdog=on`), which recovers the Pi from a full kernel lock-up that the cron-based watchdog can't catch. It takes effect after one reboot:
@@ -58,7 +60,7 @@ It's idempotent — safe to re-run `setup.sh` any time you want to reinstall, up
 
 Prefer to run the steps individually? You still can:
 ```bash
-chmod +x install.sh uninstall.sh verify.sh scripts/network-watchdog.sh
+chmod +x install.sh uninstall.sh verify.sh scripts/*.sh
 sudo ./install.sh
 sudo ./verify.sh
 ```
@@ -69,7 +71,7 @@ sudo ./verify.sh
 sudo ./uninstall.sh
 ```
 
-Removes the cron jobs, the watchdog script, the WiFi power-save service, and log rotation config. Optionally deletes the log file too.
+Removes the cron jobs, the scripts, the pre-update Pi-hole backup, the WiFi power-save service, and log rotation config. Optionally deletes the log file too.
 
 ## Checking it's working
 
@@ -163,7 +165,7 @@ HEARTBEAT_URL='https://hc-ping.com/YOUR-UUID'
 
 Edit your crontab (`sudo crontab -e`) to change the watchdog's schedule (default: every 10 minutes).
 
-## Automatic updates
+## Automatic updates of this project
 
 Opt in and the Pi keeps itself in sync with this repo — push a change, and it rolls out on its own:
 
@@ -182,13 +184,65 @@ AUTO_UPDATE_HARD_RESET=false  # fast-forward only; skip (don't clobber) if the b
 
 > **Heads up:** auto-update pulls and runs whatever is on the tracked branch as root. Only enable it on a repository you control. It's off unless you pass `--enable-auto-update`.
 
+## Weekly Pi-hole and system updates
+
+Needs Pi-hole v6, not Docker. Add this to `/etc/network-watchdog.conf` (older installs won't have the line yet). This is separate from `--enable-auto-update`, which updates this project itself:
+
+```bash
+PIHOLE_AUTO_UPDATE=true
+```
+
+Every Monday at 04:30 it pauses the watchdog, backs up Pi-hole's database and settings to `/var/lib/network-watchdog/backup`, updates system packages and then Pi-hole, and checks DNS and the web UI. You get one message through `NOTIFY_CMD`, which also says if a reboot is needed. It never reboots by itself.
+
+**Know the risk:** there is no automatic rollback. A bad release can leave your network without DNS until you fix it, so set `NOTIFY_CMD`. To run an update now: `sudo /usr/local/bin/pihole-update.sh`.
+
+## List backup and restore
+
+Needs Pi-hole v6. Saves your blocklist URLs and your own allow/deny domains and regexes as text files. Disabled entries, comments and groups are not saved.
+
+### Save (on one Pi only)
+
+1. Create a **private** GitHub repo, for example `pihole-lists`.
+2. Create a key on the Pi that is used only for that repo:
+   ```bash
+   sudo install -d -m 700 /root/.ssh
+   sudo ssh-keygen -t ed25519 -N '' -C pihole-lists -f /root/.ssh/pihole-lists
+   printf 'Host github-pihole-lists\n  HostName github.com\n  User git\n  IdentityFile /root/.ssh/pihole-lists\n  IdentitiesOnly yes\n' | sudo tee -a /root/.ssh/config
+   sudo cat /root/.ssh/pihole-lists.pub
+   ```
+3. In the private repo, open **Settings > Deploy keys > Add deploy key**, paste the last line printed, and tick **Allow write access**.
+4. Connect once and accept GitHub's host key after comparing it with [GitHub's published fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints):
+   ```bash
+   sudo ssh -T github-pihole-lists
+   ```
+5. Add this to `/etc/network-watchdog.conf`:
+   ```bash
+   LISTS_REPO='github-pihole-lists:YOU/pihole-lists.git'
+   ```
+6. Save now, instead of waiting for Monday 03:30:
+   ```bash
+   sudo /usr/local/bin/pihole-lists.sh export
+   ```
+
+The Pi overwrites these files on every save, so change your lists in Pi-hole, not on GitHub.
+
+### Load on a new device
+
+Install Pi-hole and this project, get a copy of the private repo onto the device (clone it, or download the ZIP from GitHub and unpack it), then:
+
+```bash
+sudo /usr/local/bin/pihole-lists.sh restore ./pihole-lists
+```
+
+This adds the entries and rebuilds Pi-hole's blocking list. It never deletes anything, so entries you later remove on the first Pi stay here until you remove them too. Leave `LISTS_REPO` unset on this device.
+
 ## Development
 
 Every script is linted with [ShellCheck](https://www.shellcheck.net/) and the escalation logic is covered by a [bats](https://github.com/bats-core/bats-core) test suite (`tests/`), both run on every push via GitHub Actions. To run them locally:
 
 ```bash
-shellcheck -s bash *.sh scripts/network-watchdog.sh
-bats tests/
+shellcheck -s bash *.sh scripts/*.sh
+bats tests/    # also needs sqlite3
 ```
 
 ## Why this exists
